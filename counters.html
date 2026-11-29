@@ -40,7 +40,7 @@ function resolve(x, names) {
     if (typeof x === "number" || /^\d+$/.test(String(x))) return Number(x);
     var n = norm(x), id;
     if (!n) return 0;
-    for (id in names) if (norm(names[id][0]) === n) return Number(id);
+    for (id in names) if (norm(names[id][0]) === n || norm(names[id][2]) === n) return Number(id);   // name or class (hero_inferno)
     for (id in names) { var m = norm(names[id][0]); if (m && (m.indexOf(n) >= 0 || n.indexOf(m) >= 0)) return Number(id); }
     return 0;
 }

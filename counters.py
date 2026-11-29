@@ -9,7 +9,7 @@ Reads match_player from deadlock-api's data lake (same files and helpers as pro_
                      "heroes": {enemy hero id: {"n": games facing it,
                                 "items": [[item, lift x100, % of those games x10, games], ...]}},
                      "items":  {item id: [name, slot, tier, image URL]},
-                     "names":  {hero id: [name, image URL]}}   (heroes from deadlock-api's assets, if reachable)
+                     "names":  {hero id: [name, image URL, class name]}}   (heroes from deadlock-api's assets, if reachable)
 
 Method, per enemy hero E and shop item I, over tracked players' ranked games in the window:
   actual   = games facing E in which the player bought I (and kept it 5+ minutes)
@@ -54,7 +54,7 @@ def hero_names():
     out = {}
     for h in heroes or []:
         img = h.get("images") or {}
-        out[str(h["id"])] = [h.get("name", ""), img.get("icon_image_small") or img.get("minimap_image") or ""]
+        out[str(h["id"])] = [h.get("name", ""), img.get("icon_image_small") or img.get("minimap_image") or "", h.get("class_name", "")]
     return out
 
 
@@ -184,7 +184,7 @@ def run(tracked_path, items_path, out_path, days=DAYS):
     if not names:                      # names without images from build_data.js's heroes.json
         try:
             hj = json.load(open(os.path.join(os.path.dirname(os.path.abspath(items_path)), "heroes.json")))
-            names = {str(h["id"]): [h["name"], ""] for h in hj.get("data", [])}
+            names = {str(h["id"]): [h["name"], "", h.get("cls", "")] for h in hj.get("data", [])}
         except Exception:
             pass
 
