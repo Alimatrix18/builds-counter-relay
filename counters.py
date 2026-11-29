@@ -16,7 +16,8 @@ Method, per enemy hero E and shop item I, over tracked players' ranked games in 
   expected = for the same games, the rate of I on the player's own hero in games without E, summed
              (so a hero that always buys I anyway doesn't make I look like a counter)
   lift     = actual / expected      shown as "bought 2.4x as often"
-Kept when lift >= MIN_LIFT and actual >= MIN_GAMES; ranked by lift x log(actual).
+Kept when actual >= MIN_GAMES and lift >= MIN_LIFT, or lift >= COUNTER_LIFT for the mod's counter items
+(counter_items.json, written by the mod's tools/make_counter_list.js); counters ranked first, then by lift x log(actual).
 No win rates: buyers of defensive items are often already behind, so win rate would mislead.
 
 Needs: pip install duckdb
@@ -36,6 +37,7 @@ from pro_usage import (SCAN_BATCH, USER_AGENT, SCAN_FAIL_STREAK, SCAN_MAX_FAILED
 DAYS = 21          # recent enough to follow balance patches, big enough for rare heroes
 MIN_GAMES = 60     # games facing E with I bought, below this the lift is noise
 MIN_LIFT = 1.15
+COUNTER_LIFT = 1.05  # lower bar for real counter items: staples like Dispel Magic rarely reach 1.15 per hero
 TOP = 12           # items kept per enemy hero (the tab shows them by tier)
 KEEP_S = 300       # an item sold within 5 minutes of buying (a stepping stone) doesn't count
 HEROES_URL = "https://assets.deadlock-api.com/v2/heroes?only_active=true"
@@ -164,19 +166,27 @@ def run(tracked_path, items_path, out_path, days=DAYS):
         act AS (SELECT e, item, sum(a) AS a FROM aeh GROUP BY 1, 2)
         SELECT act.e, act.item, act.a, x.x, ne.n
         FROM act JOIN x USING (e, item) JOIN ne USING (e)
-        WHERE act.a >= {MIN_GAMES} AND x.x > 0 AND act.a / x.x >= {MIN_LIFT}
+        WHERE act.a >= {MIN_GAMES} AND x.x > 0 AND act.a / x.x >= {min(MIN_LIFT, COUNTER_LIFT)}
     """).fetchall()
 
+    counters = set()
+    try:
+        counters = {int(i) for i in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "counter_items.json")))}
+    except Exception as e:
+        print(f"counter_items.json not read ({e}): every item needs lift {MIN_LIFT}", flush=True)
     per = {}
     for e, item, a, x, n in rows:
         if shop and str(item) not in shop:
             continue                                   # ability unlocks and other non-shop ids
         lift = a / x
+        ctr = int(item) in counters
+        if lift < MIN_LIFT and not ctr:
+            continue
         per.setdefault(int(e), {"n": int(n), "items": []})["items"].append(
-            (lift * math.log(a), [int(item), round(100 * lift), round(1000 * a / n), int(a)]))
+            ((ctr, lift * math.log(a)), [int(item), round(100 * lift), round(1000 * a / n), int(a)]))
     heroes, used = {}, set()
     for e, d in per.items():
-        top = [r for _, r in sorted(d["items"], key=lambda t: -t[0])[:TOP]]
+        top = [r for _, r in sorted(d["items"], key=lambda t: (not t[0][0], -t[0][1]))[:TOP]]
         used.update(r[0] for r in top)
         heroes[str(e)] = {"n": d["n"], "items": top}
     meta = {str(i): [shop[str(i)][0], shop[str(i)][2], shop[str(i)][3], shop[str(i)][1]] for i in sorted(used) if str(i) in shop}
