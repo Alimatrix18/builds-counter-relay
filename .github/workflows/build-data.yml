@@ -13,6 +13,7 @@ on:
       - build_data.js
       - core.js
       - pro_usage.py
+      - counters.py
       - index.html
       - nightshift.json
       - trusted.json
@@ -55,6 +56,13 @@ jobs:
         with:
           path: cache
           key: bi-cache-${{ github.run_id }}-${{ github.run_attempt }}
+      # Live Counters: items top players buy more often against each enemy hero. Its own step that
+      # may fail without stopping the site from publishing (the previous counters file is then missing
+      # for a day, and the mod keeps the copy it cached).
+      - name: Counters (Live Counters mod)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: python3 counters.py cache/tracked.json _site/data/items.json _site/data/counters/counters.json
       - name: Add the relay page
         run: cp index.html core.js _site/
       - uses: actions/upload-pages-artifact@v3
