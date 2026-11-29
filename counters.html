@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>LC|idle</title>
+</head>
+<body>
+<script>
+// Live Counters relay page.
+// The mod opens this page in the game's hidden web view with ?q={"req":n,"heroes":[ids or names]}.
+// Names (as the game shows them) are matched to hero ids here, and the answer's "resolved" lists
+// [asked, id] for each, so the mod needs no hero list of its own.
+// It answers through document.title, in chunks: "LC|<req>|<index>|<count>|<chunk>", with only the
+// asked heroes' counters, so an answer is usually one chunk.
+// data/counters/counters.json is rebuilt daily (counters.py). The page keeps the last copy it read,
+// so the shop still has counters when the site can't be reached.
+"use strict";
+
+var DATA_URL = "data/counters/counters.json";
+var KEY = "lc_counters";
+var FRESH_S = 6 * 3600;      // read the site again after 6 hours
+var CHUNK = 4000;            // the web view passes at most 4096 characters per title, prefix included
+var GAP_MS = 10;
+
+function nowS() { return Math.floor(Date.now() / 1000); }
+function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
+function save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} }
+
+function data() {
+    var cached = load();
+    if (cached && nowS() - cached.readAt < FRESH_S) return Promise.resolve(cached.d);
+    return fetch(DATA_URL + "?t=" + Math.floor(nowS() / 600), { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (d) { save({ readAt: nowS(), d: d }); return d; })
+        .catch(function (e) { if (cached) return cached.d; throw e; });
+}
+
+function norm(s) { return String(s || "").toLowerCase().replace(/&amp;/g, "&").replace(/^hero_/, "").replace(/[^a-z0-9&]/g, ""); }
+function resolve(x, names) {
+    if (typeof x === "number" || /^\d+$/.test(String(x))) return Number(x);
+    var n = norm(x), id;
+    if (!n) return 0;
+    for (id in names) if (norm(names[id][0]) === n) return Number(id);
+    for (id in names) { var m = norm(names[id][0]); if (m && (m.indexOf(n) >= 0 || n.indexOf(m) >= 0)) return Number(id); }
+    return 0;
+}
+
+function answer(d, asked) {
+    var out = { gen: d.generatedAt, days: d.days, games: d.games, heroes: {}, items: {}, names: {}, resolved: [] };
+    var heroes = asked.map(function (x) { var id = resolve(x, d.names || {}); out.resolved.push([x, id]); return id; })
+                      .filter(function (x) { return x > 0; });
+    heroes.forEach(function (h) {
+        var k = String(h), e = d.heroes[k];
+        if (d.names && d.names[k]) out.names[k] = d.names[k];
+        if (!e) return;
+        out.heroes[k] = e;
+        e.items.forEach(function (r) { if (d.items[r[0]]) out.items[r[0]] = d.items[r[0]]; });
+    });
+    return out;
+}
+
+function send(req, payload) {
+    var text = JSON.stringify(payload);
+    var count = Math.max(1, Math.ceil(text.length / CHUNK)), i = 0;
+    (function next() {
+        if (i >= count) return;
+        document.title = "LC|" + req + "|" + i + "|" + count + "|" + text.slice(i * CHUNK, (i + 1) * CHUNK);
+        i++;
+        setTimeout(next, GAP_MS);
+    })();
+}
+
+(function main() {
+    var raw = new URLSearchParams(location.search).get("q");
+    if (!raw) return;
+    var q;
+    try { q = JSON.parse(raw); } catch (e) { send(0, { ok: false, error: "bad request" }); return; }
+    var heroes = (q.heroes || []).slice(0, 12);
+    data().then(
+        function (d) { send(q.req, { ok: true, data: answer(d, heroes) }); },
+        function (e) { send(q.req, { ok: false, error: String(e && e.message || e) }); });
+})();
+</script>
+</body>
+</html>

@@ -8,7 +8,8 @@ Reads match_player from deadlock-api's data lake (same files and helpers as pro_
       out.json:     {"v": 1, "generatedAt", "days", "games",
                      "heroes": {enemy hero id: {"n": games facing it,
                                 "items": [[item, lift x100, % of those games x10, games], ...]}},
-                     "items":  {item id: [name, slot, tier]}}
+                     "items":  {item id: [name, slot, tier, image URL]},
+                     "names":  {hero id: [name, image URL]}}   (heroes from deadlock-api's assets, if reachable)
 
 Method, per enemy hero E and shop item I, over tracked players' ranked games in the window:
   actual   = games facing E in which the player bought I (and kept it 5+ minutes)
@@ -25,10 +26,11 @@ import math
 import os
 import sys
 import time
+import urllib.request
 
 import duckdb
 
-from pro_usage import (SCAN_BATCH, SCAN_FAIL_STREAK, SCAN_MAX_FAILED, SCAN_TRIES, connect,
+from pro_usage import (SCAN_BATCH, USER_AGENT, SCAN_FAIL_STREAK, SCAN_MAX_FAILED, SCAN_TRIES, connect,
                        manifest, match_player_files, patient_http)
 
 DAYS = 21          # recent enough to follow balance patches, big enough for rare heroes
@@ -36,6 +38,24 @@ MIN_GAMES = 60     # games facing E with I bought, below this the lift is noise
 MIN_LIFT = 1.15
 TOP = 12           # items kept per enemy hero (the tab shows them by tier)
 KEEP_S = 300       # an item sold within 5 minutes of buying (a stepping stone) doesn't count
+HEROES_URL = "https://assets.deadlock-api.com/v2/heroes?only_active=true"
+
+
+def hero_names():
+    """{hero id: [name, small image URL]}; {} when the assets host can't be reached (the mod then
+    uses the game's own hero names)."""
+    try:
+        req = urllib.request.Request(HEROES_URL, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            heroes = json.load(r)
+    except Exception as e:
+        print(f"hero names skipped: {e}", flush=True)
+        return {}
+    out = {}
+    for h in heroes or []:
+        img = h.get("images") or {}
+        out[str(h["id"])] = [h.get("name", ""), img.get("icon_image_small") or img.get("minimap_image") or ""]
+    return out
 
 
 def run(tracked_path, items_path, out_path, days=DAYS):
@@ -159,10 +179,17 @@ def run(tracked_path, items_path, out_path, days=DAYS):
         top = [r for _, r in sorted(d["items"], key=lambda t: -t[0])[:TOP]]
         used.update(r[0] for r in top)
         heroes[str(e)] = {"n": d["n"], "items": top}
-    meta = {str(i): [shop[str(i)][0], shop[str(i)][2], shop[str(i)][3]] for i in sorted(used) if str(i) in shop}
+    meta = {str(i): [shop[str(i)][0], shop[str(i)][2], shop[str(i)][3], shop[str(i)][1]] for i in sorted(used) if str(i) in shop}
+    names = {} if os.environ.get("BI_MANIFEST") else hero_names()
+    if not names:                      # names without images from build_data.js's heroes.json
+        try:
+            hj = json.load(open(os.path.join(os.path.dirname(os.path.abspath(items_path)), "heroes.json")))
+            names = {str(h["id"]): [h["name"], ""] for h in hj.get("data", [])}
+        except Exception:
+            pass
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    json.dump({"v": 1, "generatedAt": now, "days": days, "games": games, "heroes": heroes, "items": meta},
+    json.dump({"v": 1, "generatedAt": now, "days": days, "games": games, "heroes": heroes, "items": meta, "names": names},
               open(out_path, "w"), separators=(",", ":"))
     print(f"counters for {len(heroes)} heroes, {len(meta)} distinct items, {round(time.time() - t0)}s", flush=True)
 
