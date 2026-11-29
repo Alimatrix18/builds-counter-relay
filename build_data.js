@@ -187,6 +187,22 @@ function store() {
     const heroBoardsById = {};
     await core.pool(heroes, 4, async (h) => { heroBoardsById[h.id] = await core.heroBoards(h.id); });
     const players = core.roster(boards, heroBoardsById);
+    // A leaderboard name can match many Steam accounts (people copy famous names). Keep the ones at the
+    // best rank badge: the real player is the one with that leaderboard's rank. Ties (or no badges)
+    // are settled below by who played most.
+    const multi = core.unique([].concat(...players.filter((x) => x.ids.length > 1).map((x) => x.ids)));
+    let badges = {};
+    if (multi.length) badges = await core.ranks(multi).catch(() => ({}));
+    let narrowed = 0;
+    players.forEach((x) => {
+        if (x.ids.length < 2) return;
+        const top = Math.max(...x.ids.map((i) => badges[i] || 0));
+        if (!top) return;
+        const keep = x.ids.filter((i) => Math.floor((badges[i] || 0) / 10) === Math.floor(top / 10));
+        if (keep.length < x.ids.length) narrowed++;
+        x.ids = keep;
+    });
+    if (multi.length) console.log(`${narrowed} leaderboard names matching several accounts narrowed by rank badge`);
     // Night Shift players, listed by hand in nightshift.json: { "players": [{ "id": <Steam account id>, "name": "..." }] }
     // Night Shift players: regulars from dlns-stats.co.uk, plus any listed by hand in nightshift.json
     // ({ "players": [{ "id": <Steam account id>, "name": "..." }] })
@@ -202,6 +218,8 @@ function store() {
     const trustedById = {}, blocked = {};
     (trustedFile.players || []).forEach((x) => { const id = Number(x.id); if (id > 0) trustedById[id] = x; });
     (trustedFile.blocked || []).forEach((x) => { const id = Number(x.id || x); if (id > 0) blocked[id] = x.note || "blocked by hand"; });
+    // stats-site builds (core.js BLOCKED_NAMES plus trusted.json "blockedNames"): never listed
+    const siteRe = core.blockedRe(trustedFile.blockedNames || []);
     Object.values(trustedById).forEach((x) => players.push({ key: "TR|" + x.id, name: x.name || null, r: null, p: 0, m: {}, ids: [Number(x.id)], t: true }));
     if (Object.keys(trustedById).length || Object.keys(blocked).length)
         console.log(`${Object.keys(trustedById).length} trusted and ${Object.keys(blocked).length} blocked accounts (trusted.json)`);
@@ -357,13 +375,18 @@ function store() {
         }));
     }
 
-    // 5. fold copies, add names and avatars, write
+    // 5. fold copies, drop stats-site builds, add names and avatars, write
+    // an author who isn't a leaderboard player and published a stats-site build (any hero): all their
+    // builds go (a top player who names a build like that loses only that build)
+    const siteAuthors = {};
+    drafts.forEach((d) => d.builds && Object.values(d.builds).forEach((b) => { if (siteRe.test(b.n || "") && !people[b.a]) siteAuthors[b.a] = true; }));
+    if (Object.keys(siteAuthors).length) console.log(`${Object.keys(siteAuthors).length} stats-site authors left out`);
     let ok = 0;
     const failed = [], known = {};
     for (const d of drafts) {
         if (d.error) { failed.push(d.h.name + ": " + d.error); continue; }
         try {
-            const answer = core.trim(core.fold(d.answer, d.builds));
+            const answer = core.dropBlocked(core.trim(core.fold(d.answer, d.builds)), siteRe, siteAuthors);
             // tracked authors of the kept builds carry their places and tags
             Object.values(answer.builds).forEach((b) => {
                 if (people[b.a] && tracked(people[b.a], d.h.id)) answer.people[b.a] = Object.assign(answer.people[b.a] || {}, person(b.a, d.h.id));
