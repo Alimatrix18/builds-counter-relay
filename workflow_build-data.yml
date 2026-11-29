@@ -1,0 +1,83 @@
+# Rebuilds the relay site once a day: index.html + core.js + fresh data/ files.
+# After a big Deadlock patch, run it by hand (Actions > Build data > Run workflow).
+# Needs Settings > Pages > Source = "GitHub Actions".
+name: Build data
+
+on:
+  schedule:
+    - cron: "17 3 * * *"      # daily at 03:17 UTC (07:17 in Mauritius), off the busy :00 mark
+  workflow_dispatch:          # "Run workflow" button
+  push:                       # only when a file the site is built from changes (not README edits)
+    branches: [main]
+    paths:
+      - build_data.js
+      - core.js
+      - pro_usage.py
+      - counters.py
+      - index.html
+      - nightshift.json
+      - trusted.json
+      - .github/workflows/build-data.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install DuckDB (reads deadlock-api's data lake)
+        run: pip install duckdb
+      # builds and authors are fetched one by one, and the match data is read incrementally, so keep
+      # them between runs; saved right after the data step, so a later failure doesn't lose the work
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: bi-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bi-cache-
+      - name: Build data files
+        run: node build_data.js _site cache
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: cache
+          key: bi-cache-${{ github.run_id }}-${{ github.run_attempt }}
+      # Live Counters: items top players buy more often against each enemy hero. Its own step that
+      # may fail without stopping the site from publishing (the previous counters file is then missing
+      # for a day, and the mod keeps the copy it cached).
+      - name: Counters (Live Counters mod)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: python3 counters.py cache/tracked.json _site/data/items.json _site/data/counters/counters.json
+      - name: Add the relay page
+        run: cp index.html core.js _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # Publishing is its own job, after the build job has finished (as GitHub's deploy-pages expects):
+  # in the same job it sometimes couldn't find the site it had just uploaded.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
