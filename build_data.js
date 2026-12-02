@@ -257,6 +257,14 @@ function store() {
         Object.keys(prev.m || {}).forEach((h) => { if (!m[h] || prev.m[h] < m[h]) m[h] = prev.m[h]; });
         people[id].m = m;
     });
+    // counters.py reads cache/tracked.json after this script. The usage scan above needed every account a
+    // leaderboard name could be (to see which one plays), but the counters must only count the chosen
+    // account per name: copycats of a famous name at the same badge tier would otherwise count as top players
+    if (lake) {
+        const chosen = Object.keys(people).map(Number);
+        fs.writeFileSync(path.join(CACHE, "tracked_counters.json"), JSON.stringify(chosen));
+        console.log(`${chosen.length} accounts for the counters (one per leaderboard name, plus Night Shift and trusted)`);
+    }
     const tracked = (x, heroId) => x.p || x.m[heroId] || x.ns || x.t;
     const flags = {};                                    // account -> why their builds aren't trusted
     const playedOn = {};                                 // heroId -> { account: [ranked games, Night Shift games] }
