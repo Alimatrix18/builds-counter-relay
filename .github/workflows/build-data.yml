@@ -62,7 +62,10 @@ jobs:
       - name: Counters (Live Counters mod)
         continue-on-error: true
         timeout-minutes: 30
-        run: python3 counters.py cache/tracked.json _site/data/items.json _site/data/counters/counters.json
+        # one account per leaderboard name (tracked_counters.json); the full candidate list only if it's missing
+        run: |
+          T=cache/tracked_counters.json; [ -f "$T" ] || T=cache/tracked.json
+          python3 counters.py "$T" _site/data/items.json _site/data/counters/counters.json
       - name: Add the relay page
         run: cp index.html core.js counters.html _site/
       - uses: actions/upload-pages-artifact@v3
